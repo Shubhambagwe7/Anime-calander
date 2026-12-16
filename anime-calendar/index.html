@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anime Release Calendar</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📺</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#1b1f3b;--paper:#f3f5fb;--card:#fff;--cobalt:#3d4bff;--sakura:#ff8fb1;--mint:#bfefe0;--mute:#6a6f8c;--line:#dde1f0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 16px/1.5 Figtree,system-ui,sans-serif}
+h1,h2,.big{font-family:"Bricolage Grotesque",Figtree,sans-serif}
+header{max-width:1280px;margin:0 auto;padding:40px 20px 16px}
+h1{font-size:clamp(2.2rem,6vw,4rem);line-height:1;margin:0 0 8px;font-weight:800;letter-spacing:-.02em}
+.sub{color:var(--mute);margin:0}
+.next{background:var(--cobalt);color:#fff;border-radius:20px;padding:20px 24px;margin:24px 0 8px;display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;justify-content:space-between}
+.next .big{font-size:clamp(2rem,5vw,3rem);font-weight:800;line-height:1}
+.next small{display:block;opacity:.8}
+.next a{color:#fff;font-weight:600;font-size:1.1rem}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
+.tabs{display:flex;background:#fff;border:1px solid var(--line);border-radius:12px;padding:3px}
+.tabs button{border:0;background:none;padding:8px 14px;border-radius:9px;font:600 .95rem Figtree,sans-serif;color:var(--mute);cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--ink);color:#fff}
+input[type=search]{flex:1;min-width:180px;max-width:320px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;font:inherit;background:#fff}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--sakura);outline-offset:2px}
+main{max-width:1280px;margin:0 auto;padding:8px 20px 48px;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px;align-items:start}
+.day{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.day h2{margin:0;padding:12px 16px;font-size:1.15rem;font-weight:800;display:flex;justify-content:space-between;background:#eef0fa}
+.day.today h2{background:var(--sakura)}
+.day h2 span{font-weight:500;font-size:.9rem;opacity:.7}
+.slot{display:grid;grid-template-columns:48px 1fr 32px;gap:10px;padding:10px 12px;border-top:1px solid var(--line);align-items:center}
+.slot.past{opacity:.45}
+.slot img{width:48px;height:68px;object-fit:cover;border-radius:8px;background:var(--mint)}
+.slot a{color:inherit;text-decoration:none;font-weight:600;line-height:1.25;display:block}
+.slot a:hover{color:var(--cobalt)}
+.meta{font-size:.85rem;color:var(--mute);margin-top:2px}
+.star{border:0;background:none;font-size:1.4rem;cursor:pointer;color:#c3c7db;padding:4px}
+.star[aria-pressed=true]{color:#f5a400}
+.empty{padding:18px 16px;color:var(--mute);font-size:.95rem}
+footer{max-width:1280px;margin:0 auto;padding:0 20px 40px;color:var(--mute);font-size:.85rem}
+</style>
+</head>
+<body>
+<header>
+  <h1>Airing this week</h1>
+  <p class="sub" id="tz"></p>
+  <div class="next" id="next" aria-live="polite"></div>
+  <div class="bar">
+    <div class="tabs" role="group" aria-label="Filter">
+      <button id="tAll" aria-pressed="true">All shows</button>
+      <button id="tMine" aria-pressed="false">My watchlist</button>
+    </div>
+    <input type="search" id="q" placeholder="Search titles" aria-label="Search titles">
+  </div>
+</header>
+<main id="grid"></main>
+<footer>Data from <a href="https://anilist.co">AniList</a>. <span id="upd"></span></footer>
+
+<script>
+const Q=`query($f:Int,$t:Int,$p:Int){Page(page:$p,perPage:50){pageInfo{hasNextPage}airingSchedules(airingAt_greater:$f,airingAt_lesser:$t,sort:TIME){airingAt episode media{id siteUrl format isAdult title{romaji english}coverImage{large}}}}}`;
+let items=[],updated=0,mode="all",term="",favs=new Set();
+try{favs=new Set(JSON.parse(localStorage.getItem("favs")||"[]"))}catch(e){}
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtTime=t=>new Date(t*1000).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
+
+async function live(){
+  const now=Math.floor(Date.now()/1000),out=[];
+  for(let p=1;p<=8;p++){
+    const r=await fetch("https://graphql.anilist.co",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query:Q,variables:{f:now-86400,t:now+8*86400,p}})});
+    if(!r.ok)throw new Error("AniList "+r.status);
+    const {data}=await r.json();out.push(...data.Page.airingSchedules);
+    if(!data.Page.pageInfo.hasNextPage)break;
+  }
+  return {updated:now,items:out.filter(i=>i.media&&!i.media.isAdult).map(i=>({t:i.airingAt,ep:i.episode,id:i.media.id,url:i.media.siteUrl,fmt:i.media.format,title:i.media.title.english||i.media.title.romaji,img:i.media.coverImage.large}))};
+}
+async function load(){
+  let d=null;
+  try{const r=await fetch("data/schedule.json",{cache:"no-cache"});if(r.ok)d=await r.json()}catch(e){}
+  const stale=!d||!d.items.length||Date.now()/1000-d.updated>2*86400;
+  if(stale){try{d=await live()}catch(e){$("grid").innerHTML='<p class="empty">Could not load the schedule. Check your connection and reload.</p>';return}}
+  items=d.items;updated=d.updated;render();
+}
+
+function visible(){
+  return items.filter(i=>(mode==="all"||favs.has(i.id))&&i.title.toLowerCase().includes(term));
+}
+function render(){
+  $("tz").textContent="Times shown in "+Intl.DateTimeFormat().resolvedOptions().timeZone;
+  $("upd").textContent=updated?"Last refreshed "+new Date(updated*1000).toLocaleString([],{dateStyle:"medium",timeStyle:"short"})+".":"";
+  const list=visible(),now=Date.now()/1000,d0=new Date();d0.setHours(0,0,0,0);
+  let html="";
+  for(let n=0;n<7;n++){
+    const s=new Date(d0);s.setDate(s.getDate()+n);const e=new Date(s);e.setDate(e.getDate()+1);
+    const day=list.filter(i=>i.t*1000>=s&&i.t*1000<e);
+    html+=`<section class="day${n?"":" today"}"><h2>${n?s.toLocaleDateString([],{weekday:"long"}):"Today"}<span>${s.toLocaleDateString([],{day:"numeric",month:"short"})}</span></h2>`;
+    html+=day.length?day.map(i=>`<div class="slot${i.t<now?" past":""}"><img src="${esc(i.img)}" alt="" loading="lazy"><div><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title)}</a><div class="meta">Ep ${i.ep} · ${fmtTime(i.t)}</div></div><button class="star" data-id="${i.id}" aria-pressed="${favs.has(i.id)}" aria-label="Toggle watchlist">★</button></div>`).join(""):`<p class="empty">${mode==="mine"?"Star a show to add it here.":"Nothing airs on this day."}</p>`;
+    html+="</section>";
+  }
+  $("grid").innerHTML=html;tick();
+}
+function tick(){
+  const now=Date.now()/1000,mine=items.filter(i=>favs.has(i.id)&&i.t>now),pool=mine.length?mine:items.filter(i=>i.t>now);
+  const n=pool[0];
+  if(!n){$("next").innerHTML="<div>No upcoming episodes loaded.</div>";return}
+  const s=n.t-now,h=Math.floor(s/3600),m=Math.floor(s%3600/60);
+  $("next").innerHTML=`<div><small>${mine.length?"Next on your watchlist":"Next to air"}</small><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}, episode ${n.ep}</a></div><div class="big">${h>=24?Math.floor(h/24)+"d "+h%24+"h":h+"h "+m+"m"}</div>`;
+}
+$("grid").addEventListener("click",e=>{
+  const b=e.target.closest(".star");if(!b)return;
+  const id=+b.dataset.id;favs.has(id)?favs.delete(id):favs.add(id);
+  try{localStorage.setItem("favs",JSON.stringify([...favs]))}catch(x){}
+  render();
+});
+$("tAll").onclick=()=>{mode="all";$("tAll").setAttribute("aria-pressed",true);$("tMine").setAttribute("aria-pressed",false);render()};
+$("tMine").onclick=()=>{mode="mine";$("tMine").setAttribute("aria-pressed",true);$("tAll").setAttribute("aria-pressed",false);render()};
+$("q").oninput=e=>{term=e.target.value.trim().toLowerCase();render()};
+setInterval(tick,30000);load();
+</script>
+</body>
+</html>
